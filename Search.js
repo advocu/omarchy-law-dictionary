@@ -30,8 +30,6 @@ var RANK_MEANING = 4
 var RANK_FUZZY = 5
 
 var INDEX_FIELDS = ["term", "folded", "variants", "preview", "previewFolded", "shard", "pos", "lang"]
-// Languages the "Latin & Law French" chip keeps. Codes come from the index.
-var LATIN_LANGS = { "la": true, "law-fr": true }
 var NO_LANGUAGE = "Language not stated"
 var SHARD_NAME = /^defs-([a-z]|other)$/
 
@@ -98,8 +96,7 @@ function buildIndex(data) {
             shard: shards[r[5]].name,
             pos: r[6],
             lang: r[7],
-            langLabel: (r[7] && data.languages[r[7]]) || NO_LANGUAGE,
-            latin: LATIN_LANGS[r[7]] === true
+            langLabel: (r[7] && data.languages[r[7]]) || NO_LANGUAGE
         }
         var L = r[1].charAt(0)
         if (L >= "a" && L <= "z") letters[L] = true
@@ -201,9 +198,8 @@ function toResult(h) {
 }
 
 // Returns at most MAX_RESULTS { entry, rank, line } objects. entry is the
-// index item (term, shard, pos, ...), not the full meaning. latinOnly keeps
-// only items whose language is Latin or Law French.
-function search(index, query, latinOnly) {
+// index item (term, shard, pos, ...), not the full meaning.
+function search(index, query) {
     var q = fold(query)
     if (!index || q.length === 0) return []
     var items = index.items
@@ -213,7 +209,6 @@ function search(index, query, latinOnly) {
     var i, it, r
     for (i = 0; i < items.length; i++) {
         it = items[i]
-        if (latinOnly && !it.latin) continue
         r = termRank(it, q, oneChar)
         if (r < 0 && !oneChar && wordPrefix(it.g, q)) r = RANK_MEANING
         if (r >= 0) {
@@ -232,7 +227,6 @@ function search(index, query, latinOnly) {
         for (i = 0; i < items.length && scanned < MAX_FUZZY_SCAN; i++) {
             if (seen[i]) continue
             it = items[i]
-            if (latinOnly && !it.latin) continue
             var fc = it.f.charCodeAt(0)
             if (fc !== c0 && fc !== c1) continue
             var d = prefixDistance(q, it.f, k)
@@ -258,13 +252,13 @@ function asResults(items) {
 }
 
 // Terms whose folded form starts with the letter, in index (A-Z) order.
-function entriesWithLetter(index, letter, latinOnly) {
+function entriesWithLetter(index, letter) {
     var L = fold(letter).charAt(0)
     var out = []
     if (!L || !index) return out
     var items = index.items
     for (var i = 0; i < items.length; i++)
-        if (items[i].f.charAt(0) === L && (!latinOnly || items[i].latin)) out.push(items[i])
+        if (items[i].f.charAt(0) === L) out.push(items[i])
     return out
 }
 
@@ -284,6 +278,33 @@ function termOfTheDay(items, date) {
     return i < 0 ? null : items[i]
 }
 
+// count consecutive terms starting at the term of the day, wrapping around the
+// index order. The same calendar day and count always give the same list.
+function termsOfTheDay(items, date, count) {
+    var list = items || []
+    var start = termOfTheDayIndex(list, date)
+    if (start < 0) return []
+    var c = Math.floor(Number(count))
+    if (!isFinite(c) || c < 1) c = 1
+    if (c > list.length) c = list.length
+    var out = []
+    for (var k = 0; k < c; k++) out.push(list[(start + k) % list.length])
+    return out
+}
+
+// The index items whose headword is exactly one of the strings in terms, in
+// index (A-Z) order. A string that is not a headword is skipped.
+function famousItems(index, terms) {
+    var want = {}
+    var list = terms || []
+    for (var i = 0; i < list.length; i++) want["t:" + list[i]] = true
+    var out = []
+    var items = index ? index.items : []
+    for (var k = 0; k < items.length; k++)
+        if (want["t:" + items[k].term] === true) out.push(items[k])
+    return out
+}
+
 function _rand(rng) {
     var r = typeof rng === "function" ? rng() : Math.random()
     if (typeof r !== "number" || r < 0 || r >= 1 || !isFinite(r)) r = 0
@@ -293,42 +314,6 @@ function _rand(rng) {
 function pickRandom(items, rng) {
     if (!items || items.length === 0) return null
     return items[Math.floor(_rand(rng) * items.length)]
-}
-
-function _shuffle(list, rng) {
-    var a = list.slice()
-    for (var i = a.length - 1; i > 0; i--) {
-        var j = Math.floor(_rand(rng) * (i + 1))
-        var tmp = a[i]
-        a[i] = a[j]
-        a[j] = tmp
-    }
-    return a
-}
-
-// ---- Quiz: choices are real index previews only, never invented.
-
-function playLine(it) {
-    return String(it && it.line || "").trim()
-}
-
-function playQuestion(items, rng) {
-    var pool = []
-    var list = items || []
-    for (var i = 0; i < list.length; i++) if (playLine(list[i])) pool.push(list[i])
-    if (pool.length < 3) return null
-    var prompt = pickRandom(pool, rng)
-    var choices = [{ text: playLine(prompt), correct: true, id: prompt.id }]
-    var order = _shuffle(pool, rng)
-    for (var j = 0; j < order.length && choices.length < 3; j++) {
-        if (order[j].id === prompt.id) continue
-        var t = playLine(order[j])
-        var dup = false
-        for (var c = 0; c < choices.length; c++) if (choices[c].text === t) dup = true
-        if (!dup) choices.push({ text: t, correct: false, id: order[j].id })
-    }
-    if (choices.length < 3) return null
-    return { entry: prompt, choices: _shuffle(choices, rng) }
 }
 
 // ---- Shards

@@ -12,6 +12,9 @@ import "Search.js" as Search
 // shard is opened. Both use Qt.createQmlObject with a JS-module import, so the
 // plugin starts no other program and reads no file itself.
 //
+// Tabs: Home, Famous, A-Z. Famous is a short curated list of well-known
+// terms (Famous.js, opened the first time the Famous tab is shown).
+//
 // Keys: type to search; Down or Up moves through a list; Enter opens the
 // detail; Left, Backspace or Esc goes back. Esc clears the search, and Esc
 // on an empty search closes the panel. Ctrl+Left or Ctrl+Right moves between
@@ -36,7 +39,8 @@ Panel {
     property var store: null
     property bool storeFailed: false
     property var clock: null
-    property var todayTerm: null
+    property var todayTerms: []
+    property var famousItems: null
     property var shardCache: ({})
     property var shardFailed: ({})
     property int searchLogCount: 0
@@ -54,17 +58,12 @@ Panel {
     property int detailFromIndex: -1
 
     property string tab: "home"
-    property bool latinOnly: false
     property string azLetter: ""
     property var shuffled: null
-    property var playQ: null
-    property int playScore: 0
-    property int playAsked: 0
-    property int playPicked: -1
     property string copyFlash: ""
 
     readonly property bool browsing: root.query.trim() === "" && !root.detail
-    readonly property var tabNames: ["home", "az", "quiz"]
+    readonly property var tabNames: ["home", "famous", "az"]
 
     // Cold-bind one-shot: time from the first open to the first frame where
     // the Home list is bound and has items. Later opens log nothing. The end
@@ -100,7 +99,7 @@ Panel {
     function onOpenedNow() {
         root.markColdStart()
         root.requestIndex()
-        root.refreshTodayTerm()
+        root.refreshTodayTerms()
         if ((homeTermRepeater && homeTermRepeater.count > 0) || (resultsView && resultsView.count > 0))
             root.onListBound()
     }
@@ -126,7 +125,7 @@ Panel {
         function onFrameSwapped() { root.logColdBind() }
     }
 
-    onClockChanged: root.refreshTodayTerm()
+    onClockChanged: root.refreshTodayTerms()
 
     function open() {
         if (!root.opened)
@@ -159,13 +158,8 @@ Panel {
         root.detailView = null
         root.selectedIndex = -1
         if (name !== "az") root.azLetter = ""
-        if (name === "quiz" && !root.playQ) root.startPlay()
+        if (name === "famous") root.requestFamous()
         root.refreshBrowse()
-    }
-
-    function toggleLatinOnly() {
-        root.latinOnly = !root.latinOnly
-        root.runSearch()
     }
 
     function cycleTab(dir) {
@@ -180,7 +174,7 @@ Panel {
         root.selectedIndex = -1
         if (root.ready && root.query.trim() !== "") {
             var t0 = Date.now()
-            root.results = Search.search(root.store.index, root.query, root.latinOnly)
+            root.results = Search.search(root.store.index, root.query)
             if (root.searchLogCount < 10) {
                 root.searchLogCount = root.searchLogCount + 1
                 console.info("law-dictionary search_ms=" + (Date.now() - t0) + " results=" + root.results.length)
@@ -188,13 +182,15 @@ Panel {
         } else {
             root.refreshBrowse()
         }
-        root.refreshTodayTerm()
+        root.refreshTodayTerms()
     }
 
     function refreshBrowse() {
         if (!root.ready || root.query.trim() !== "") return
-        if (root.tab === "az" && root.azLetter)
-            root.results = Search.asResults(Search.entriesWithLetter(root.store.index, root.azLetter, root.latinOnly))
+        if (root.tab === "famous")
+            root.results = Search.asResults(root.famousItems || [])
+        else if (root.tab === "az" && root.azLetter)
+            root.results = Search.asResults(Search.entriesWithLetter(root.store.index, root.azLetter))
         else
             root.results = []
     }
@@ -203,12 +199,12 @@ Panel {
         return root.clock ? root.clock : new Date()
     }
 
-    function refreshTodayTerm() {
+    function refreshTodayTerms() {
         if (!(root.ready && root.query.trim() === "")) {
-            root.todayTerm = null
+            root.todayTerms = []
             return
         }
-        root.todayTerm = Search.termOfTheDay(root.store.index.items, root.dateNow())
+        root.todayTerms = Search.termsOfTheDay(root.store.index.items, root.dateNow(), root.todayCount)
     }
 
     // The DATA of an imported JS module, read through an untyped parameter.
@@ -248,7 +244,26 @@ Panel {
             + " entries=" + storeHolder.entryCount)
         root.store = storeHolder
         root.runSearch()
-        root.refreshTodayTerm()
+        root.refreshTodayTerms()
+    }
+
+    // Resolves the curated list in Famous.js against the index, once. Terms
+    // that are not headwords in the index are skipped. Opened on first use of
+    // the Famous tab, so nothing extra loads at startup.
+    function requestFamous() {
+        if (root.famousItems || !root.ready) return
+        var list = []
+        try {
+            var importer = Qt.createQmlObject(
+                'import QtQuick; import "Famous.js" as FM; QtObject { readonly property var data: FM.TERMS }',
+                root,
+                Qt.resolvedUrl("Panel.qml").toString()
+            )
+            list = root.moduleData(importer) || []
+        } catch (e) {
+            list = []
+        }
+        root.famousItems = Search.famousItems(root.store.index, list)
     }
 
     // Opens one definition shard the first time a result in it needs its
@@ -354,20 +369,6 @@ Panel {
         root.shuffled = Search.pickRandom(root.store.index.items)
     }
 
-    function startPlay() {
-        if (!root.ready) return
-        root.playQ = Search.playQuestion(root.store.index.items, null)
-        root.playPicked = -1
-    }
-
-    function pickPlay(index) {
-        if (!root.playQ || root.playPicked >= 0) return
-        root.playPicked = index
-        root.playAsked = root.playAsked + 1
-        if (root.playQ.choices[index] && root.playQ.choices[index].correct)
-            root.playScore = root.playScore + 1
-    }
-
     function copyDetail() {
         if (!root.detailView) return
         clipper.text = root.detailView.copyText
@@ -426,20 +427,37 @@ Panel {
     readonly property int desiredWidth: Style.space(1120)
     readonly property int desiredInnerHeight: Style.space(880)
 
+    // One spacing scale and one type scale, as in Latin Maxims. A short body
+    // slot is "compact": smaller gaps and type so every Home block stays whole.
+    readonly property bool compact: bodySlot.height < Style.space(520)
     readonly property int gapLine: Style.space(4)
     readonly property int gapPara: Style.space(8)
-    readonly property int gapBlock: Style.space(20)
+    readonly property int gapBlock: root.compact ? Style.space(12) : Style.space(20)
+    readonly property int gapBlockMax: Style.space(56)
     readonly property int gapChrome: Style.space(12)
 
-    readonly property int fontHero: root.fontTokens.display
-    readonly property int fontHeroMeaning: root.fontTokens.heading
-    readonly property int fontDetailLemma: root.fontTokens.display * 2
+    readonly property int fontHero: root.compact ? root.fontTokens.heading : root.fontTokens.display
+    readonly property int fontHeroMeaning: root.compact ? root.fontTokens.title : root.fontTokens.heading
+    readonly property int fontDetailLemma: root.compact ? Math.round(root.fontTokens.display * 1.5) : (root.fontTokens.display * 2)
     readonly property int fontLemma: root.fontTokens.heading
     readonly property int fontMeaning: root.fontTokens.title
     readonly property int fontControl: root.fontTokens.title
     readonly property int fontIntro: root.fontTokens.title
     readonly property int fontNote: root.fontTokens.body
     readonly property int fontFine: root.fontTokens.bodySmall
+    // 3 to 5 terms of the day, fewer on a shorter slot so they stay readable.
+    readonly property int todayCount: {
+        var h = bodySlot.height
+        if (h >= Style.space(700)) return 5
+        if (h >= Style.space(620)) return 4
+        return 3
+    }
+
+    onTodayCountChanged: if (root.opened) root.refreshTodayTerms()
+
+    function formatCount(n) {
+        return String(n).replace(/\B(?=(\d{3})+(?!\d))/g, ",")
+    }
 
     KeyboardPanel {
         id: panel
@@ -485,7 +503,7 @@ Panel {
                 TextField {
                     id: searchField
                     width: parent.width
-                    placeholderText: "Search a term or an English word"
+                    placeholderText: "Search a legal term or English word"
                     foreground: root.textColor
                     font.family: root.fontFamily
                     font.pixelSize: root.fontTokens.title
@@ -506,7 +524,7 @@ Panel {
                             event.accepted = true
                         } else if (event.key === Qt.Key_Return || event.key === Qt.Key_Enter) {
                             if (root.results.length > 0) root.openDetail(root.results[0].entry, 0)
-                            else if (root.todayTerm && root.tab === "home") root.openDetail(root.todayTerm, -1)
+                            else if (root.todayTerms.length > 0 && root.tab === "home") root.openDetail(root.todayTerms[0], -1)
                             event.accepted = true
                         } else if (event.key === Qt.Key_Tab || event.key === Qt.Key_Backtab) {
                             root.switchPanel(event.key === Qt.Key_Backtab ? -1 : 1)
@@ -534,25 +552,15 @@ Panel {
                             onClicked: root.selectTab(tabBtn.modelData)
                         }
                     }
-
-                    Button {
-                        id: latinChip
-                        objectName: "latinChip"
-                        text: "Latin & Law French"
-                        bordered: root.latinOnly
-                        foreground: root.latinOnly ? root.accentColor : root.textColor
-                        fontFamily: root.fontFamily
-                        fontSize: root.fontControl
-                        onClicked: root.toggleLatinOnly()
-                    }
                 }
 
                 QuietLabel {
                     visible: !root.detail && (root.loadError !== "" || (!root.ready && root.loadError === "")
-                        || ((root.query.trim() !== "" || (root.tab === "az" && root.azLetter !== "")) && root.results.length === 0))
+                        || ((root.query.trim() !== "" || (root.tab === "az" && root.azLetter !== "") || root.tab === "famous") && root.results.length === 0))
                     text: root.loadError !== "" ? root.loadError
                         : !root.ready ? "Loading\u2026"
                         : root.query.trim() !== "" ? "No terms match \u201c" + root.query.trim() + "\u201d."
+                        : root.tab === "famous" ? "No famous terms in this install."
                         : "No terms under this letter."
                     color: root.loadError !== "" ? root.warnColor : root.secondaryText
                     font.pixelSize: root.fontTokens.body
@@ -570,6 +578,12 @@ Panel {
                 clip: true
 
                 // ---- Home
+                // One flat column. Every gap between blocks (intro, heading,
+                // each term, Shuffle, credits) is the same value: gapBlock, or
+                // the same larger value for all of them when the slot is taller
+                // than the content (capped at gapBlockMax). On a short slot the
+                // gap may shrink as far as gapPara so every block stays fully
+                // visible at rest, instead of leaving a line sliced at the edge.
                 Flickable {
                     id: homeFlick
                     objectName: "homeFlick"
@@ -581,28 +595,62 @@ Panel {
                     contentHeight: homeCol.implicitHeight
                     interactive: contentHeight > height
 
+                    readonly property int homeBlockCount: {
+                        var n = 0
+                        var kids = homeCol.children
+                        for (var i = 0; i < kids.length; i++) {
+                            var c = kids[i]
+                            if (c && c.visible && c.height > 1) n++
+                        }
+                        return n
+                    }
+                    readonly property int homeBlockHeight: {
+                        var h = 0
+                        var kids = homeCol.children
+                        for (var i = 0; i < kids.length; i++) {
+                            var c = kids[i]
+                            if (c && c.visible && c.height > 1) h += c.height
+                        }
+                        return h
+                    }
+                    readonly property int homeGap: {
+                        var gaps = Math.max(1, homeFlick.homeBlockCount - 1)
+                        var fit = Math.floor((homeFlick.height - homeFlick.homeBlockHeight) / gaps)
+                        if (fit >= root.gapBlock)
+                            return Math.min(root.gapBlockMax, fit)
+                        return Math.max(root.gapPara, Math.min(root.gapBlock, fit))
+                    }
+
                     Column {
                         id: homeCol
                         objectName: "homeCol"
                         width: homeFlick.width
-                        spacing: root.gapBlock
+                        spacing: homeFlick.homeGap
 
                         Column {
+                            id: homeIntro
                             width: parent.width
                             spacing: root.gapPara
 
                             QuietLabel {
                                 font.pixelSize: root.fontIntro
                                 color: root.bodyText
-                                text: "Type a legal term, or English words from its meaning. Open a result to read the full meaning. Ctrl+Left or Ctrl+Right moves between the tabs."
+                                text: "Type a legal term, or English words such as \u201cburden of proof\u201d. Open a result to read its meaning. Ctrl+Left or Ctrl+Right moves between the tabs."
+                            }
+
+                            QuietLabel {
+                                font.pixelSize: root.fontIntro
+                                color: root.bodyText
+                                text: "Find a term by its spelling or by an English word, read what it means, and browse the Famous tab or A-Z. This is a historical dictionary of legal terms."
                             }
                         }
 
                         Text {
+                            id: homeTodayLabel
                             width: parent.width
-                            visible: !!root.todayTerm
+                            visible: root.todayTerms.length > 0
                             textFormat: Text.PlainText
-                            text: "Term of the day"
+                            text: "Terms of the day"
                             color: root.accentColor
                             font.family: root.fontFamily
                             font.pixelSize: root.fontHero
@@ -611,7 +659,7 @@ Panel {
 
                         Repeater {
                             id: homeTermRepeater
-                            model: root.todayTerm ? [root.todayTerm] : []
+                            model: root.todayTerms
                             onCountChanged: if (count > 0) root.onListBound()
                             Component.onCompleted: if (count > 0) root.onListBound()
                             delegate: Item {
@@ -634,6 +682,7 @@ Panel {
                                         font.family: root.fontFamily
                                         font.pixelSize: root.fontHero
                                         font.bold: true
+                                        font.italic: true
                                     }
                                     Text {
                                         width: parent.width
@@ -655,6 +704,7 @@ Panel {
                         }
 
                         Row {
+                            id: homeShuffleRow
                             spacing: root.gapPara
                             Button {
                                 text: "Shuffle"
@@ -684,6 +734,7 @@ Panel {
                                     font.family: root.fontFamily
                                     font.pixelSize: root.fontHero
                                     font.bold: true
+                                    font.italic: true
                                 }
                                 Text {
                                     width: parent.width
@@ -704,8 +755,9 @@ Panel {
                         }
 
                         QuietLabel {
+                            id: homeCredits
                             font.pixelSize: root.fontFine
-                            text: "Data credits are in DATA-CREDITS.md."
+                            text: "The terms are from Bouvier, A Law Dictionary (1856); Black, A Law Dictionary (1910); and Trayner, Latin Phrases and Maxims (1861)."
                         }
                     }
                 }
@@ -746,107 +798,7 @@ Panel {
                     text: "Choose a letter."
                 }
 
-                // ---- Quiz
-                Flickable {
-                    id: playFlick
-                    objectName: "playFlick"
-                    anchors.fill: parent
-                    visible: root.ready && root.browsing && root.tab === "quiz"
-                    contentWidth: width
-                    contentHeight: Math.max(height, playCol.implicitHeight)
-                    clip: true
-                    boundsBehavior: Flickable.StopAtBounds
-                    interactive: contentHeight > height
-
-                    Column {
-                        id: playCol
-                        objectName: "playCol"
-                        width: playFlick.width
-                        spacing: root.gapBlock
-                        y: {
-                            var h = implicitHeight
-                            var room = playFlick.height
-                            if (room <= h) return 0
-                            return Math.floor((room - h) / 2)
-                        }
-
-                        QuietLabel {
-                            font.pixelSize: root.fontHeroMeaning
-                            text: root.playQ
-                                ? "What does this mean?" + (root.playAsked > 0 ? "  " + root.playScore + " of " + root.playAsked + " so far." : "")
-                                : "Not enough terms to make a question."
-                        }
-
-                        Text {
-                            width: parent.width
-                            visible: !!(root.playQ && root.playQ.entry)
-                            textFormat: Text.PlainText
-                            wrapMode: Text.WordWrap
-                            text: root.playQ && root.playQ.entry ? root.playQ.entry.term : ""
-                            color: root.textColor
-                            font.family: root.fontFamily
-                            font.pixelSize: root.fontHero
-                            font.bold: true
-                        }
-
-                        Repeater {
-                            model: root.playQ ? root.playQ.choices : []
-                            delegate: Rectangle {
-                                id: choiceBtn
-                                required property var modelData
-                                required property int index
-                                width: playCol.width
-                                height: choiceText.implicitHeight + Style.space(28)
-                                color: "transparent"
-                                border.width: 1
-                                border.color: choiceText.color
-                                radius: Style.cornerRadius
-                                Text {
-                                    id: choiceText
-                                    anchors.left: parent.left
-                                    anchors.right: parent.right
-                                    anchors.verticalCenter: parent.verticalCenter
-                                    anchors.margins: Style.space(12)
-                                    textFormat: Text.PlainText
-                                    wrapMode: Text.WordWrap
-                                    text: choiceBtn.modelData ? String(choiceBtn.modelData.text || "") : ""
-                                    color: {
-                                        if (root.playPicked < 0) return root.textColor
-                                        if (choiceBtn.modelData && choiceBtn.modelData.correct) return root.accentColor
-                                        if (choiceBtn.index === root.playPicked) return root.warnColor
-                                        return root.secondaryText
-                                    }
-                                    font.family: root.fontFamily
-                                    font.pixelSize: root.fontHeroMeaning
-                                }
-                                MouseArea {
-                                    anchors.fill: parent
-                                    onClicked: root.pickPlay(choiceBtn.index)
-                                }
-                            }
-                        }
-
-                        QuietLabel {
-                            visible: !!root.playQ
-                            font.pixelSize: root.fontControl
-                            text: root.playPicked < 0 || !root.playQ ? " "
-                                : (root.playQ.choices[root.playPicked] && root.playQ.choices[root.playPicked].correct) ? "Correct." : "Not quite."
-                        }
-
-                        Button {
-                            id: quizNextBtn
-                            visible: !!root.playQ
-                            text: "Next"
-                            bordered: true
-                            foreground: root.textColor
-                            fontFamily: root.fontFamily
-                            fontSize: root.fontControl
-                            onClicked: root.startPlay()
-                        }
-                    }
-                }
-
-                // ---- Results (search, A-Z)
+                // ---- Results (search, Famous, A-Z)
                 ListView {
                     id: resultsView
                     objectName: "resultsView"
@@ -856,7 +808,7 @@ Panel {
                     anchors.top: azFlow.visible ? azFlow.bottom : parent.top
                     anchors.topMargin: azFlow.visible ? root.gapBlock : 0
                     anchors.bottom: parent.bottom
-                    visible: !root.detail && root.results.length > 0 && (root.query.trim() !== "" || root.azLetter !== "")
+                    visible: !root.detail && root.results.length > 0 && (root.query.trim() !== "" || root.tab === "famous" || root.azLetter !== "")
                     clip: true
                     cacheBuffer: Style.space(800)
                     boundsBehavior: Flickable.StopAtBounds
@@ -1039,7 +991,7 @@ Panel {
                 width: parent.width
                 textFormat: Text.PlainText
                 wrapMode: Text.WordWrap
-                text: (root.ready ? root.store.entryCount + " terms, offline. " : "")
+                text: (root.ready ? root.formatCount(root.store.entryCount) + " terms, offline. " : "")
                     + "A historical and linguistic reference, not legal advice."
                 color: root.secondaryText
                 font.family: root.fontFamily
