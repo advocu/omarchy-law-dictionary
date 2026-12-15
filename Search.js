@@ -278,25 +278,60 @@ function termOfTheDay(items, date) {
     return i < 0 ? null : items[i]
 }
 
-// count terms starting at the term of the day and walking forward through the
-// index order, wrapping around. Each term starts with a different letter (its
-// folded first letter), so a term whose letter is already used is skipped.
-// The same calendar day and count always give the same list.
+// Small deterministic generator seeded by a 32-bit number.
+function _seededRng(seed) {
+    var s = seed >>> 0
+    return function () {
+        s = (s + 0x6D2B79F5) >>> 0
+        var t = s
+        t = Math.imul(t ^ (t >>> 15), t | 1)
+        t ^= t + Math.imul(t ^ (t >>> 7), t | 61)
+        return ((t ^ (t >>> 14)) >>> 0) / 4294967296
+    }
+}
+
+// A thin entry is a headword with fewer than 3 letters ("A", "C. B") or one
+// made only of initials ("B. C.", "F. O. B.").
+function _thinTerm(term) {
+    var t = String(term || "")
+    var words = t.split(/[^A-Za-z]+/).filter(function (w) { return w.length > 0 })
+    var letters = 0
+    var initials = words.length > 0
+    for (var i = 0; i < words.length; i++) {
+        letters += words[i].length
+        if (words[i].length !== 1) initials = false
+    }
+    return letters < 3 || initials
+}
+
+// count terms for a local calendar day. A generator seeded by the day number
+// picks count distinct first letters, in random order, from the letters that
+// have usable (not thin) terms, then one usable term for each letter with the
+// same generator. The same calendar day and count always give the same list.
 function termsOfTheDay(items, date, count) {
     var list = items || []
-    var start = termOfTheDayIndex(list, date)
-    if (start < 0) return []
+    var d = date || new Date()
+    if (typeof d.getFullYear !== "function") d = new Date(d)
+    var dayNumber = Math.floor(Date.UTC(d.getFullYear(), d.getMonth(), d.getDate()) / 86400000)
+    if (list.length === 0 || !isFinite(dayNumber)) return []
     var c = Math.floor(Number(count))
     if (!isFinite(c) || c < 1) c = 1
-    if (c > list.length) c = list.length
-    var out = []
-    var seen = {}
-    for (var k = 0; k < list.length && out.length < c; k++) {
-        var it = list[(start + k) % list.length]
+    var groups = {}
+    var letters = []
+    for (var i = 0; i < list.length; i++) {
+        var it = list[i]
+        if (_thinTerm(it.term)) continue
         var L = String(it.f || it.term || "").charAt(0)
-        if (seen[L] === true) continue
-        seen[L] = true
-        out.push(it)
+        if (!groups[L]) { groups[L] = []; letters.push(L) }
+        groups[L].push(it)
+    }
+    if (c > letters.length) c = letters.length
+    var rng = _seededRng(Math.imul(dayNumber, 2654435761) ^ 0x9E3779B9)
+    letters = _shuffle(letters, rng)
+    var out = []
+    for (var k = 0; k < c; k++) {
+        var g = groups[letters[k]]
+        out.push(g[Math.floor(rng() * g.length)])
     }
     return out
 }
