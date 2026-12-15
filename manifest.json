@@ -1,0 +1,21 @@
+{
+  "schemaVersion": 1,
+  "id": "io.github.advocu.law-dictionary",
+  "name": "Law Dictionary",
+  "version": "0.0.1",
+  "author": "Suyash Verma",
+  "license": "MIT",
+  "description": "Offline dictionary of legal terms in the bar. Search a term or an English word and open an entry to read its meaning. A historical and linguistic reference, not legal advice.",
+  "kinds": [
+    "bar-widget"
+  ],
+  "entryPoints": {
+    "barWidget": "BarWidget.qml"
+  },
+  "barWidget": {
+    "displayName": "Law Dictionary",
+    "category": "Info",
+    "allowMultiple": false,
+    "defaultSection": "right"
+  }
+}
