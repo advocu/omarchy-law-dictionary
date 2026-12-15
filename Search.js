@@ -278,8 +278,10 @@ function termOfTheDay(items, date) {
     return i < 0 ? null : items[i]
 }
 
-// count consecutive terms starting at the term of the day, wrapping around the
-// index order. The same calendar day and count always give the same list.
+// count terms starting at the term of the day and walking forward through the
+// index order, wrapping around. Each term starts with a different letter (its
+// folded first letter), so a term whose letter is already used is skipped.
+// The same calendar day and count always give the same list.
 function termsOfTheDay(items, date, count) {
     var list = items || []
     var start = termOfTheDayIndex(list, date)
@@ -288,7 +290,14 @@ function termsOfTheDay(items, date, count) {
     if (!isFinite(c) || c < 1) c = 1
     if (c > list.length) c = list.length
     var out = []
-    for (var k = 0; k < c; k++) out.push(list[(start + k) % list.length])
+    var seen = {}
+    for (var k = 0; k < list.length && out.length < c; k++) {
+        var it = list[(start + k) % list.length]
+        var L = String(it.f || it.term || "").charAt(0)
+        if (seen[L] === true) continue
+        seen[L] = true
+        out.push(it)
+    }
     return out
 }
 
