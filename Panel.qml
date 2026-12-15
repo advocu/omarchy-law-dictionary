@@ -12,7 +12,7 @@ import "Search.js" as Search
 // shard is opened. Both use Qt.createQmlObject with a JS-module import, so the
 // plugin starts no other program and reads no file itself.
 //
-// Tabs: Home, Famous, A-Z. Famous is a short curated list of well-known
+// Tabs: Home, Famous, A-Z, Quiz. Famous is a short curated list of well-known
 // terms (Famous.js, opened the first time the Famous tab is shown).
 //
 // Keys: type to search; Down or Up moves through a list; Enter opens the
@@ -60,10 +60,15 @@ Panel {
     property string tab: "home"
     property string azLetter: ""
     property var shuffled: null
+    property var quizPool: null
+    property var playQ: null
+    property int playScore: 0
+    property int playAsked: 0
+    property int playPicked: -1
     property string copyFlash: ""
 
     readonly property bool browsing: root.query.trim() === "" && !root.detail
-    readonly property var tabNames: ["home", "famous", "az"]
+    readonly property var tabNames: ["home", "famous", "az", "quiz"]
 
     // Cold-bind one-shot: time from the first open to the first frame where
     // the Home list is bound and has items. Later opens log nothing. The end
@@ -159,6 +164,7 @@ Panel {
         root.selectedIndex = -1
         if (name !== "az") root.azLetter = ""
         if (name === "famous") root.requestFamous()
+        if (name === "quiz" && !root.playQ) root.startPlay()
         root.refreshBrowse()
     }
 
@@ -367,6 +373,43 @@ Panel {
     function shuffleTerm() {
         if (!root.ready) return
         root.shuffled = Search.pickRandom(root.store.index.items)
+    }
+
+    // The quiz draws from every shard, so the first visit to the Quiz tab
+    // opens the shards not opened yet (later visits open nothing new). Each
+    // question is a headword; the three choices are the full meanings of that
+    // headword and of two others, exactly as the shards hold them.
+    function startPlay() {
+        if (!root.ready) return
+        if (!root.quizPool) {
+            var t0 = Date.now()
+            var shards = root.store.index.shards
+            var pool = []
+            var items = root.store.index.items
+            for (var s = 0; s < shards.length; s++) {
+                var name = shards[s].name
+                var data = root.shardEntries(name)
+                if (!data) continue
+                for (var i = 0; i < items.length; i++) {
+                    var it = items[i]
+                    if (it.shard !== name) continue
+                    var m = data.meanings[it.pos]
+                    if (m) pool.push({ id: it.id, term: it.term, shard: name, meaning: m })
+                }
+            }
+            root.quizPool = pool
+            console.info("law-dictionary: quiz_pool_ms=" + (Date.now() - t0) + " entries=" + pool.length)
+        }
+        root.playQ = Search.playQuestion(root.quizPool, null)
+        root.playPicked = -1
+    }
+
+    function pickPlay(index) {
+        if (!root.playQ || root.playPicked >= 0) return
+        root.playPicked = index
+        root.playAsked = root.playAsked + 1
+        if (root.playQ.choices[index] && root.playQ.choices[index].correct)
+            root.playScore = root.playScore + 1
     }
 
     function copyDetail() {
@@ -798,6 +841,114 @@ Panel {
                     text: "Choose a letter."
                 }
 
+                // ---- Quiz
+                // Cards are natural height (text + modest equal padding).
+                // Gaps between blocks stay at gapBlock. When the slot is
+                // taller than the group, the whole group is vertically
+                // centered; the boxes themselves are not stretched.
+                Flickable {
+                    id: playFlick
+                    objectName: "playFlick"
+                    anchors.fill: parent
+                    visible: root.ready && root.browsing && root.tab === "quiz"
+                    contentWidth: width
+                    contentHeight: Math.max(height, playCol.implicitHeight)
+                    clip: true
+                    boundsBehavior: Flickable.StopAtBounds
+                    interactive: contentHeight > height
+
+                    Column {
+                        id: playCol
+                        objectName: "playCol"
+                        width: playFlick.width
+                        spacing: root.gapBlock
+                        y: {
+                            var h = implicitHeight
+                            var room = playFlick.height
+                            if (room <= h) return 0
+                            return Math.floor((room - h) / 2)
+                        }
+
+                        QuietLabel {
+                            font.pixelSize: root.fontHeroMeaning
+                            text: root.playQ
+                                ? "What does this mean?" + (root.playAsked > 0 ? "  " + root.playScore + " of " + root.playAsked + " so far." : "")
+                                : "Not enough terms to make a question."
+                        }
+
+                        Text {
+                            width: parent.width
+                            visible: !!(root.playQ && root.playQ.entry)
+                            textFormat: Text.PlainText
+                            wrapMode: Text.WordWrap
+                            text: root.playQ && root.playQ.entry ? root.playQ.entry.term : ""
+                            font.italic: true
+                            color: root.textColor
+                            font.family: root.fontFamily
+                            font.pixelSize: root.fontHero
+                            font.bold: true
+                        }
+
+                        Repeater {
+                            model: root.playQ ? root.playQ.choices : []
+                            delegate: Rectangle {
+                                id: choiceBtn
+                                required property var modelData
+                                required property int index
+                                width: playCol.width
+                                readonly property int natural: choiceText.implicitHeight + Style.space(28)
+                                height: choiceBtn.natural
+                                color: "transparent"
+                                border.width: 1
+                                border.color: choiceText.color
+                                radius: Style.cornerRadius
+                                Text {
+                                    id: choiceText
+                                    anchors.left: parent.left
+                                    anchors.right: parent.right
+                                    anchors.verticalCenter: parent.verticalCenter
+                                    anchors.margins: Style.space(12)
+                                    textFormat: Text.PlainText
+                                    wrapMode: Text.WordWrap
+                                    text: choiceBtn.modelData ? String(choiceBtn.modelData.text || "") : ""
+                                    color: {
+                                        if (root.playPicked < 0) return root.textColor
+                                        if (choiceBtn.modelData && choiceBtn.modelData.correct) return root.accentColor
+                                        if (choiceBtn.index === root.playPicked) return root.warnColor
+                                        return root.secondaryText
+                                    }
+                                    font.family: root.fontFamily
+                                    font.pixelSize: root.fontHeroMeaning
+                                }
+                                MouseArea {
+                                    anchors.fill: parent
+                                    onClicked: root.pickPlay(choiceBtn.index)
+                                }
+                            }
+                        }
+
+                        // Always one line tall so Next does not jump when you answer.
+                        QuietLabel {
+                            visible: !!root.playQ
+                            font.pixelSize: root.fontControl
+                            text: root.playPicked < 0 || !root.playQ ? " "
+                                : (root.playQ.choices[root.playPicked] && root.playQ.choices[root.playPicked].correct) ? "Correct." : "Not quite."
+                        }
+
+                        Button {
+                            id: quizNextBtn
+                            visible: !!root.playQ
+                            text: "Next"
+                            bordered: true
+                            foreground: root.textColor
+                            fontFamily: root.fontFamily
+                            fontSize: root.fontControl
+                            onClicked: root.startPlay()
+                        }
+                    }
+                }
+
+                
                 // ---- Results (search, Famous, A-Z)
                 ListView {
                     id: resultsView

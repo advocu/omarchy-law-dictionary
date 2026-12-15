@@ -316,6 +316,47 @@ function pickRandom(items, rng) {
     return items[Math.floor(_rand(rng) * items.length)]
 }
 
+function _shuffle(list, rng) {
+    var a = list.slice()
+    for (var i = a.length - 1; i > 0; i--) {
+        var j = Math.floor(_rand(rng) * (i + 1))
+        var tmp = a[i]
+        a[i] = a[j]
+        a[j] = tmp
+    }
+    return a
+}
+
+// ---- Quiz: choices are full meanings from loaded shards, copied exactly, never invented.
+// pool holds { id, term, meaning } for entries whose shard is loaded.
+
+function playLine(it) {
+    return String(it && it.meaning || "")
+}
+
+// { entry, choices: [{ text, correct, id }, ...] }. Exactly one correct,
+// three distinct real meanings, rng injectable. Null if the pool is too small.
+function playQuestion(pool, rng) {
+    var list = pool || []
+    if (list.length < 3) return null
+    var prompt = pickRandom(list, rng)
+    if (!prompt) return null
+    var want = playLine(prompt)
+    if (!want) return null
+    var choices = [{ text: want, correct: true, id: prompt.id }]
+    var order = _shuffle(list, rng)
+    for (var j = 0; j < order.length && choices.length < 3; j++) {
+        if (order[j].id === prompt.id) continue
+        var t = playLine(order[j])
+        if (!t || t === want) continue
+        var dup = false
+        for (var c = 0; c < choices.length; c++) if (choices[c].text === t) dup = true
+        if (!dup) choices.push({ text: t, correct: false, id: order[j].id })
+    }
+    if (choices.length < 3) return null
+    return { entry: prompt, choices: _shuffle(choices, rng) }
+}
+
 // ---- Shards
 
 // File for a shard name from the index, or "" if the name is not defs-<letter>
