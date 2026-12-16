@@ -3,7 +3,7 @@
 // Offline search for the Law Dictionary bar widget. Pure JavaScript with no QML
 // types, so the same file runs in the shell and under node in tests.
 //
-// The index (data/LawIndex.js) carries every searchable field already folded
+// The index (data/LawIndex-1.js ... LawIndex-5.js) carries every searchable field already folded
 // by tools/build_shards.py. buildIndex only builds row objects; it never folds.
 // search(index, query) runs synchronously on each keystroke. Ranks, best first:
 //   0 exact term (or exact variant)

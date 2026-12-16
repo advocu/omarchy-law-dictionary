@@ -1,6 +1,6 @@
 .pragma library
 /* Famous terms: well-known legal terms shown on the Famous tab. Each string
- * must be a headword in data/LawIndex.js, spelled exactly as there. A string
+ * must be a headword in the index (data/LawIndex-1.js ... LawIndex-5.js), spelled exactly as there. A string
  * that is not a headword is skipped. Order does not matter: the tab lists them
  * A to Z. Meanings come from the dictionary data; none are written here.
  */

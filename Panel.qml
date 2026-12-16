@@ -7,7 +7,7 @@ import qs.Ui
 import "Search.js" as Search
 
 // Search panel for the bundled law dictionary. Fully offline. Nothing loads
-// until the first open: the index (data/LawIndex.js) is imported then, and a
+// until the first open: the index (data/LawIndex-1.js ... LawIndex-5.js) is imported then, and a
 // definition shard (data/defs-*.js) is imported only when a result in that
 // shard is opened. Both use Qt.createQmlObject with a JS-module import, so the
 // plugin starts no other program and reads no file itself.
@@ -47,7 +47,7 @@ Panel {
 
     readonly property bool ready: !!(root.store && root.store.index)
     readonly property string loadError: root.storeFailed
-        ? "The dictionary index (data/LawIndex.js) is missing from this install."
+        ? "The dictionary index (data/LawIndex-1.js to LawIndex-5.js) is missing from this install."
         : (root.store && root.store.error ? root.store.error : "")
 
     property string query: ""
@@ -218,12 +218,31 @@ Panel {
         return holder ? holder.data : null
     }
 
+    // Joins the five index parts (p1 ... p5 of the importer) back into one
+    // index object: the header fields of part 1, then the rows of parts 1-5
+    // in order. Returns null if a part is missing.
+    function joinIndex(holder) {
+        if (!holder) return null
+        var parts = [holder.p1, holder.p2, holder.p3, holder.p4, holder.p5]
+        var first = parts[0]
+        if (!first) return null
+        var out = {}
+        for (var k in first) if (k !== "rows") out[k] = first[k]
+        var rows = []
+        for (var p = 0; p < parts.length; p++) {
+            if (!parts[p] || !parts[p].rows) return null
+            rows = rows.concat(parts[p].rows)
+        }
+        out.rows = rows
+        return out
+    }
+
     function requestIndex() {
         if (root.store || root.storeFailed) return
         var importer = null
         try {
             importer = Qt.createQmlObject(
-                'import QtQuick; import "data/LawIndex.js" as LI; QtObject { readonly property var data: LI.DATA }',
+                'import QtQuick; import "data/LawIndex-1.js" as L1; import "data/LawIndex-2.js" as L2; import "data/LawIndex-3.js" as L3; import "data/LawIndex-4.js" as L4; import "data/LawIndex-5.js" as L5; QtObject { readonly property var p1: L1.DATA; readonly property var p2: L2.DATA; readonly property var p3: L3.DATA; readonly property var p4: L4.DATA; readonly property var p5: L5.DATA }',
                 root,
                 Qt.resolvedUrl("Panel.qml").toString()
             )
@@ -236,7 +255,7 @@ Panel {
             return
         }
         var started = Date.now()
-        var data = root.moduleData(importer)
+        var data = root.joinIndex(importer)
         if (!Search.validIndexData(data)) {
             storeHolder.error = "The dictionary index is missing or has an unknown format."
             root.store = storeHolder
