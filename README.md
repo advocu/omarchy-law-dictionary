@@ -2,6 +2,8 @@
 
 A bar widget for the Omarchy shell. Click the icon, type a legal term or a few English words, and read the meaning. It works offline.
 
+![Law Dictionary panel: the Home tab with the search box, five terms of the day and a Shuffle button](preview.png)
+
 This is a historical and linguistic reference, not legal advice.
 
 ## Install
